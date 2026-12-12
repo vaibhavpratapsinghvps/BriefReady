@@ -1,0 +1,9 @@
+{
+  "install": "node -v && npm install && npm run typecheck",
+  "terminals": [
+    {
+      "name": "briefready-dev",
+      "command": "npm run dev"
+    }
+  ]
+}

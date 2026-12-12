@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.local
+.env.*.local
+.env.*
+!.env.example
+*.local
+*.tsbuildinfo
+*.log
+.DS_Store
+coverage/
