@@ -11,5 +11,8 @@
       "@briefready/shared": ["../shared/src/index.ts"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"]
+  "references": [
+    { "path": "../shared" }
+  ],
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

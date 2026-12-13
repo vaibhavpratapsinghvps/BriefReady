@@ -87,9 +87,14 @@ export const MissingInformationSchema = z.object({
 });
 export type MissingInformationItem = z.infer<typeof MissingInformationSchema>;
 
+export const ConflictTypeEnum = z.enum(['TIMELINE', 'BUDGET', 'SCOPE', 'OTHER']);
+export type ConflictType = z.infer<typeof ConflictTypeEnum>;
+
 export const ConflictItemSchema = z.object({
   id: z.string().min(1),
   dimension: z.string().min(1),
+  conflict_type: ConflictTypeEnum.optional(),
+  resolution_status: z.literal('UNRESOLVED').default('UNRESOLVED'),
   description: z.string().min(1),
   conflicting_evidence: z.array(EvidenceQuoteSchema).min(2),
   related_item_ids: z.array(z.string()),
@@ -129,6 +134,7 @@ export const FinalEditableBriefSchema = z.object({
   overview: z.string().min(1),
   confirmed_scope: z.array(ConfirmedScopeEntrySchema),
   deliverables: z.array(ConfirmedScopeEntrySchema),
+  exclusions: z.array(ConfirmedScopeEntrySchema).default([]),
   timeline: z.string().min(1),
   budget: z.string().min(1),
   client_responsibilities: z.array(ConfirmedScopeEntrySchema),
@@ -149,6 +155,12 @@ export const ValidationAuditSchema = z.object({
   downgraded_item_ids: z.array(z.string()),
   rejected_claims: z.array(RejectedClaimSchema),
   checks_executed: z.array(z.string()),
+  confirmed_count: z.number().int().nonnegative().default(0),
+  unclear_count: z.number().int().nonnegative().default(0),
+  missing_count: z.number().int().nonnegative().default(0),
+  conflict_count: z.number().int().nonnegative().default(0),
+  invariants_verified: z.array(z.string()).default([]),
+  entailment_mode: z.literal('CONSERVATIVE_HEURISTIC').default('CONSERVATIVE_HEURISTIC'),
 });
 export type ValidationAudit = z.infer<typeof ValidationAuditSchema>;
 
@@ -176,6 +188,7 @@ export const BriefReadyAnalysisOutputSchema = z.object({
   constraints: z.array(ConstraintItemSchema),
   responsibilities: z.array(ResponsibilityItemSchema),
   conflicts: z.array(ConflictItemSchema),
+  exclusions: z.array(TrackedItemSchema).default([]),
   clarification_questions: z.array(ClarificationQuestionSchema),
   final_editable_brief: FinalEditableBriefSchema,
   validation_audit: ValidationAuditSchema,
@@ -269,9 +282,22 @@ export const RawGeminiExtractionSchema = z.object({
       z.object({
         id: z.string().min(1),
         dimension: z.string().min(1),
+        conflict_type: ConflictTypeEnum.optional(),
         description: z.string().min(1),
         conflicting_evidence: z.array(z.object({ quote: z.string() })).min(2),
         related_item_ids: z.array(z.string()).default([]),
+      })
+    )
+    .default([]),
+  exclusions: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        statement: z.string().min(1),
+        status: ResolvedItemStatusEnum.default('CONFIRMED'),
+        evidence: z.array(z.object({ quote: z.string() })).default([]),
+        ambiguity_reason: z.string().nullable().default(null),
+        vague_terms_detected: z.array(z.string()).default([]),
       })
     )
     .default([]),

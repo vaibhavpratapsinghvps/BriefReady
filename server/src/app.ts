@@ -1,5 +1,7 @@
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import cors from 'cors';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createAnalyzeRouter } from './routes/analyze.js';
 import { createRateLimiter } from './middleware/rateLimiter.js';
 import type { GeminiExtractor } from './services/geminiService.js';
@@ -9,6 +11,8 @@ export interface AppConfig {
   allowedOrigins?: string[];
   rateLimitWindowMs?: number;
   rateLimitMaxRequests?: number;
+  trustProxyHops?: number;
+  clientDistPath?: string;
 }
 
 export function createApp(config: AppConfig): Express {
@@ -16,6 +20,23 @@ export function createApp(config: AppConfig): Express {
   const allowedOrigins = config.allowedOrigins ?? ['http://localhost:5173'];
 
   app.disable('x-powered-by');
+  if (typeof config.trustProxyHops === 'number' && config.trustProxyHops > 0) {
+    app.set('trust proxy', config.trustProxyHops);
+  } else {
+    app.set('trust proxy', false);
+  }
+
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
+
+  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   app.use(
     cors({
@@ -44,6 +65,38 @@ export function createApp(config: AppConfig): Express {
   });
 
   app.use('/api', limiter, createAnalyzeRouter(config.extractor));
+
+  if (config.clientDistPath && fs.existsSync(config.clientDistPath)) {
+    const distDir = path.resolve(config.clientDistPath);
+    const assetsDir = `${path.join(distDir, 'assets')}${path.sep}`;
+    const hashedAssetPattern = /-[A-Za-z0-9_-]{6,}\.(?:js|mjs|css|woff2?|png|svg|webp)$/i;
+
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders(res, filePath) {
+          if (path.basename(filePath).toLowerCase() === 'index.html') {
+            res.setHeader('Cache-Control', 'no-cache');
+            return;
+          }
+          if (filePath.startsWith(assetsDir) && hashedAssetPattern.test(path.basename(filePath))) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            return;
+          }
+          res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+        },
+      })
+    );
+
+    app.get('*', (req: Request, res: Response, next: NextFunction) => {
+      if (req.path.startsWith('/api')) {
+        next();
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
 
   // Safe error handler for malformed JSON bodies or CORS rejections
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

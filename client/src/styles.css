@@ -221,6 +221,18 @@ body {
   margin-bottom: 0.65rem;
 }
 
+.copy-fallback-box {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.copy-fallback-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .audit-bar {
   background: var(--surface);
   border: 1px solid var(--border);

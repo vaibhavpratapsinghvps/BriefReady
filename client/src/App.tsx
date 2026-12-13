@@ -23,30 +23,31 @@ export function buildEditableBriefFromAnalysis(
   analysis: BriefReadyAnalysisOutput
 ): EditableBriefState {
   const b = analysis.final_editable_brief;
+  const exclusions = b.exclusions ?? [];
   return {
     title: b.title,
     overview: b.overview,
     confirmedScopeText:
       b.confirmed_scope.length > 0
-        ? b.confirmed_scope.map((s) => `- ${s.text} [${s.source_item_id}]`).join('
-')
+        ? b.confirmed_scope.map((s) => `- ${s.text} [${s.source_item_id}]`).join('\n')
         : 'TO BE CONFIRMED — No concrete requirements confirmed yet.',
     deliverablesText:
       b.deliverables.length > 0
-        ? b.deliverables.map((d) => `- ${d.text} [${d.source_item_id}]`).join('
-')
+        ? b.deliverables.map((d) => `- ${d.text} [${d.source_item_id}]`).join('\n')
         : 'TO BE CONFIRMED — No deliverables confirmed yet.',
+    exclusionsText:
+      exclusions.length > 0
+        ? exclusions.map((e) => `- ${e.text} [${e.source_item_id}]`).join('\n')
+        : 'None explicitly stated.',
     timeline: b.timeline,
     budget: b.budget,
     clientResponsibilitiesText:
       b.client_responsibilities.length > 0
-        ? b.client_responsibilities.map((r) => `- ${r.text} [${r.source_item_id}]`).join('
-')
+        ? b.client_responsibilities.map((r) => `- ${r.text} [${r.source_item_id}]`).join('\n')
         : 'TO BE CONFIRMED',
     vendorResponsibilitiesText:
       b.vendor_responsibilities.length > 0
-        ? b.vendor_responsibilities.map((r) => `- ${r.text} [${r.source_item_id}]`).join('
-')
+        ? b.vendor_responsibilities.map((r) => `- ${r.text} [${r.source_item_id}]`).join('\n')
         : 'TO BE CONFIRMED',
     openItemsText:
       b.open_items_to_be_confirmed.length > 0
@@ -59,8 +60,7 @@ export function buildEditableBriefFromAnalysis(
                     : ''
                 }`
             )
-            .join('
-')
+            .join('\n')
         : 'None',
   };
 }

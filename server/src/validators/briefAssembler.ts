@@ -58,6 +58,9 @@ const DEFAULT_MISSING_RUBRIC: Array<{
   },
 ];
 
+const EXPLICIT_EXCLUSION_CLAUSE_REGEX =
+  /\b(?:exclude|excluding|do\s+not\s+include|don't\s+include|no\s+longer\s+need|forget\s+(?:the\s+)?|without)\s+([^.;!\n]+)/gi;
+
 function isVerifiedConfirmed(item: TrackedItem): boolean {
   return (
     item.status === 'CONFIRMED' &&
@@ -87,6 +90,7 @@ export function assembleDeterministicBrief(params: {
   deliverables: TrackedItem[];
   constraints: ConstraintItem[];
   responsibilities: ResponsibilityItem[];
+  exclusions: TrackedItem[];
   missingInformation: MissingInformationItem[];
   conflicts: ConflictItem[];
   questions: ClarificationQuestion[];
@@ -95,6 +99,7 @@ export function assembleDeterministicBrief(params: {
   const confirmedDeliverables = params.deliverables.filter(isVerifiedConfirmed);
   const confirmedConstraints = params.constraints.filter(isVerifiedConfirmed);
   const confirmedResponsibilities = params.responsibilities.filter(isVerifiedConfirmed);
+  const confirmedExclusions = params.exclusions.filter(isVerifiedConfirmed);
 
   // Deterministic overview assembled strictly from validated CONFIRMED statements
   const confirmedSentences: string[] = [];
@@ -108,6 +113,11 @@ export function assembleDeterministicBrief(params: {
       `Confirmed requirements (${confirmedReqs.length}): ${confirmedReqs
         .map((r) => r.statement)
         .join('; ')}.`
+    );
+  }
+  if (confirmedExclusions.length > 0) {
+    confirmedSentences.push(
+      `Explicit exclusions: ${confirmedExclusions.map((e) => e.statement).join('; ')}.`
     );
   }
 
@@ -130,7 +140,7 @@ export function assembleDeterministicBrief(params: {
 
   // Timeline projection
   const hasTimelineConflict = params.conflicts.some(
-    (c) => c.dimension.toUpperCase() === 'TIMELINE'
+    (c) => c.dimension.toUpperCase() === 'TIMELINE' || c.conflict_type === 'TIMELINE'
   );
   const confirmedTimelines = confirmedConstraints.filter(
     (c) => c.constraint_type === 'TIMELINE'
@@ -142,7 +152,7 @@ export function assembleDeterministicBrief(params: {
 
   // Budget projection
   const hasBudgetConflict = params.conflicts.some(
-    (c) => c.dimension.toUpperCase() === 'BUDGET'
+    (c) => c.dimension.toUpperCase() === 'BUDGET' || c.conflict_type === 'BUDGET'
   );
   const confirmedBudgets = confirmedConstraints.filter((c) => c.constraint_type === 'BUDGET');
   const budget =
@@ -227,11 +237,74 @@ export function assembleDeterministicBrief(params: {
     overview,
     confirmed_scope: confirmedReqs.map(toConfirmedEntry),
     deliverables: confirmedDeliverables.map(toConfirmedEntry),
+    exclusions: confirmedExclusions.map(toConfirmedEntry),
     timeline,
     budget,
     client_responsibilities: clientResponsibilities,
     vendor_responsibilities: vendorResponsibilities,
     open_items_to_be_confirmed: openItems,
+  };
+}
+
+type RawTrackedInput<T extends TrackedItem> = Omit<
+  T,
+  'evidence' | 'validation_state' | 'validation_notes'
+> & {
+  evidence: Array<{ quote: string }>;
+};
+
+/**
+ * Verifies the 5 structural invariants required by the validation_audit gate.
+ */
+function verifyFiveInvariants(params: {
+  allTracked: TrackedItem[];
+  missingInformation: MissingInformationItem[];
+  conflicts: ConflictItem[];
+  questions: ClarificationQuestion[];
+  finalBrief: FinalEditableBrief;
+}): { passed: boolean; verifiedLabels: string[] } {
+  const confirmedItems = params.allTracked.filter((i) => i.status === 'CONFIRMED');
+  const confirmedIds = new Set(confirmedItems.map((i) => i.id));
+
+  // Inv 1: Every CONFIRMED item has >= 1 verified verbatim quotation
+  const inv1 = confirmedItems.every((i) =>
+    i.evidence.some((e) => e.match_type !== 'UNVERIFIED')
+  );
+
+  // Inv 2: Every CONFIRMED item has validation_state === 'VERIFIED' (zero downgraded/vague items)
+  const inv2 = confirmedItems.every((i) => i.validation_state === 'VERIFIED');
+
+  // Inv 3: Zero CONFIRMED items are linked to an active conflict
+  const conflictedIds = new Set(params.conflicts.flatMap((c) => c.related_item_ids));
+  const inv3 = confirmedItems.every((i) => !conflictedIds.has(i.id));
+
+  // Inv 4: Brief provenance lock — every confirmed brief entry traces back to a CONFIRMED item ID
+  const inv4 = [
+    ...params.finalBrief.confirmed_scope,
+    ...params.finalBrief.deliverables,
+    ...params.finalBrief.client_responsibilities,
+    ...params.finalBrief.vendor_responsibilities,
+  ].every((entry) => confirmedIds.has(entry.source_item_id));
+
+  // Inv 5: Every UNCLEAR, MISSING, and CONFLICT item is covered by >= 1 clarification question
+  const coveredIds = new Set(params.questions.flatMap((q) => q.linked_ids));
+  const unresolvedIds = [
+    ...params.allTracked.filter((i) => i.status === 'UNCLEAR').map((i) => i.id),
+    ...params.missingInformation.map((m) => m.id),
+    ...params.conflicts.map((c) => c.id),
+  ];
+  const inv5 = unresolvedIds.every((id) => coveredIds.has(id));
+
+  const verifiedLabels: string[] = [];
+  if (inv1) verifiedLabels.push('INV-1_CONFIRMED_HAVE_VERIFIED_EVIDENCE');
+  if (inv2) verifiedLabels.push('INV-2_CONFIRMED_VERIFIED_STATE_ONLY');
+  if (inv3) verifiedLabels.push('INV-3_NO_CONFLICTED_IN_CONFIRMED');
+  if (inv4) verifiedLabels.push('INV-4_BRIEF_PROVENANCE_LOCK');
+  if (inv5) verifiedLabels.push('INV-5_UNRESOLVED_LINKED_QUESTIONS');
+
+  return {
+    passed: inv1 && inv2 && inv3 && inv4 && inv5,
+    verifiedLabels,
   };
 }
 
@@ -247,21 +320,23 @@ export function validateAndAssembleAnalysis(
   const rejectedClaims: RejectedClaim[] = [];
   const downgradedIds = new Set<string>();
 
-  const validateItemPipeline = <T extends TrackedItem>(item: T): T => {
+  const validateItemPipeline = <T extends TrackedItem>(
+    rawItem: RawTrackedInput<T>
+  ): T => {
     // V-01: Ground every quote against rawText
-    const groundedEvidence = item.evidence.map((ev) =>
-      verifyQuotationGrounding(rawText, ev.quote, item.id, registry)
+    const groundedEvidence = rawItem.evidence.map((ev) =>
+      verifyQuotationGrounding(rawText, ev.quote, rawItem.id, registry)
     );
 
-    let current: T = {
-      ...item,
+    let current = {
+      ...rawItem,
       evidence: groundedEvidence,
-      validation_state: 'VERIFIED',
-      validation_notes: [],
-    };
+      validation_state: 'VERIFIED' as const,
+      validation_notes: [] as string[],
+    } as unknown as T;
 
     // V-02: Enforce non-empty verified evidence invariant
-    current = enforceEvidencePresenceInvariant(current, rejectedClaims, downgradedIds) as T;
+    current = enforceEvidencePresenceInvariant(current, rejectedClaims, downgradedIds);
 
     // V-03: Block vague/subjective terminology from CONFIRMED
     current = applyVagueTermBlocker(current, rejectedClaims, downgradedIds);
@@ -269,44 +344,79 @@ export function validateAndAssembleAnalysis(
     // V-04: Verify numeric, currency, entity, ownership, and retraction fidelity
     current = verifyNumericAndEntityFidelity(current, rawText, rejectedClaims, downgradedIds);
 
-    // V-06: Conservative semantic entailment check (separate from deterministic checks)
+    // V-06: Conservative rule-based semantic entailment heuristic
     current = evaluateEvidenceEntailment(current, rejectedClaims, downgradedIds);
 
     return current;
   };
 
   const validatedRequirements: RequirementItem[] = rawExtraction.requirements.map((r) =>
-    validateItemPipeline({
-      ...r,
-      validation_state: 'VERIFIED',
-      validation_notes: [],
-    })
+    validateItemPipeline<RequirementItem>(r)
   );
 
   const validatedDeliverables: TrackedItem[] = rawExtraction.deliverables.map((d) =>
-    validateItemPipeline({
-      ...d,
-      validation_state: 'VERIFIED',
-      validation_notes: [],
-    })
+    validateItemPipeline<TrackedItem>(d)
   );
 
   const validatedConstraints: ConstraintItem[] = rawExtraction.constraints.map((c) =>
-    validateItemPipeline({
-      ...c,
-      validation_state: 'VERIFIED',
-      validation_notes: [],
-    })
+    validateItemPipeline<ConstraintItem>(c)
   );
 
   const validatedResponsibilities: ResponsibilityItem[] = rawExtraction.responsibilities.map(
-    (resp) =>
-      validateItemPipeline({
-        ...resp,
-        validation_state: 'VERIFIED',
-        validation_notes: [],
-      })
+    (resp) => validateItemPipeline<ResponsibilityItem>(resp)
   );
+
+  // Ground explicit exclusions (from AI output + deterministic explicit exclusion detector)
+  const rawExclusions = rawExtraction.exclusions ?? [];
+  const groundedExclusions: TrackedItem[] = rawExclusions.map((ex) => {
+    const groundedEvidence = ex.evidence.map((ev) =>
+      verifyQuotationGrounding(rawText, ev.quote, ex.id, registry)
+    );
+    const hasVerified = groundedEvidence.some((e) => e.match_type !== 'UNVERIFIED');
+    return {
+      ...ex,
+      status: hasVerified ? 'CONFIRMED' : 'UNCLEAR',
+      evidence: groundedEvidence,
+      validation_state: hasVerified ? 'VERIFIED' : 'DOWNGRADED',
+      validation_notes: hasVerified
+        ? ['V-01: Exclusion quote verified verbatim.']
+        : ['V-02: Exclusion lacked verified verbatim quote.'],
+    };
+  });
+
+  // Deterministic exclusion fallback detector (e.g., "Exclude blog features.", "do not include a blog")
+  let autoExclCounter = 1;
+  EXPLICIT_EXCLUSION_CLAUSE_REGEX.lastIndex = 0;
+  let exclMatch: RegExpExecArray | null;
+  while ((exclMatch = EXPLICIT_EXCLUSION_CLAUSE_REGEX.exec(rawText)) !== null) {
+    const fullQuote = exclMatch[0].trim();
+    const subject = (exclMatch[1] ?? '').trim();
+    if (!subject) continue;
+    const alreadyCovered = groundedExclusions.some((ex) =>
+      ex.evidence.some(
+        (e) =>
+          e.quote.toLowerCase().includes(subject.toLowerCase()) ||
+          subject.toLowerCase().includes(e.quote.toLowerCase())
+      )
+    );
+    if (!alreadyCovered) {
+      const id = `EXCL-AUTO-${String(autoExclCounter).padStart(2, '0')}`;
+      const ev = verifyQuotationGrounding(rawText, fullQuote, id, registry);
+      if (ev.match_type !== 'UNVERIFIED') {
+        groundedExclusions.push({
+          id,
+          statement: `Exclude ${subject}`,
+          status: 'CONFIRMED',
+          evidence: [ev],
+          ambiguity_reason: null,
+          vague_terms_detected: [],
+          validation_state: 'VERIFIED',
+          validation_notes: ['Deterministic exclusion clause grounded verbatim.'],
+        });
+        autoExclCounter += 1;
+      }
+    }
+  }
 
   // V-05: Conflict contamination guard
   const postConflict = applyConflictContaminationGuard(
@@ -369,9 +479,27 @@ export function validateAndAssembleAnalysis(
     deliverables: postConflict.deliverables,
     constraints: postConflict.constraints,
     responsibilities: postConflict.responsibilities,
+    exclusions: groundedExclusions,
     missingInformation: missingItems,
     conflicts: postConflict.conflicts,
     questions: linkedQuestions,
+  });
+
+  const allTracked: TrackedItem[] = [
+    ...postConflict.requirements,
+    ...postConflict.deliverables,
+    ...postConflict.constraints,
+    ...postConflict.responsibilities,
+  ];
+  const confirmedCount = allTracked.filter((i) => i.status === 'CONFIRMED').length;
+  const unclearCount = allTracked.filter((i) => i.status === 'UNCLEAR').length;
+
+  const invariantCheck = verifyFiveInvariants({
+    allTracked,
+    missingInformation: missingItems,
+    conflicts: postConflict.conflicts,
+    questions: linkedQuestions,
+    finalBrief,
   });
 
   const sourceHash = `sha256:${crypto.createHash('sha256').update(rawText).digest('hex')}`;
@@ -397,13 +525,20 @@ export function validateAndAssembleAnalysis(
     constraints: postConflict.constraints,
     responsibilities: postConflict.responsibilities,
     conflicts: postConflict.conflicts,
+    exclusions: groundedExclusions,
     clarification_questions: linkedQuestions,
     final_editable_brief: finalBrief,
     validation_audit: {
-      passed: true,
+      passed: invariantCheck.passed,
       downgraded_item_ids: Array.from(downgradedIds),
       rejected_claims: rejectedClaims,
       checks_executed: ['V-01', 'V-02', 'V-03', 'V-04', 'V-05', 'V-06', 'V-07', 'V-08'],
+      confirmed_count: confirmedCount,
+      unclear_count: unclearCount,
+      missing_count: missingItems.length,
+      conflict_count: postConflict.conflicts.length,
+      invariants_verified: invariantCheck.verifiedLabels,
+      entailment_mode: 'CONSERVATIVE_HEURISTIC',
     },
   };
 

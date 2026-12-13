@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { OpenItemTbc } from '@briefready/shared';
 import type { ChecklistTask } from '../types/ui';
+import { copyToClipboardSafely } from '../utils/clipboard';
 
 interface DeliverablesChecklistTabProps {
   tasks: ChecklistTask[];
@@ -14,6 +15,10 @@ export const DeliverablesChecklistTab: React.FC<DeliverablesChecklistTabProps> =
   pendingItems,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [copyFallback, setCopyFallback] = useState<{
+    message: string;
+    text: string;
+  } | null>(null);
 
   const toggleTask = (id: string) => {
     onChangeTasks(
@@ -33,10 +38,19 @@ export const DeliverablesChecklistTab: React.FC<DeliverablesChecklistTabProps> =
             'CONFIRMED DELIVERABLES CHECKLIST',
             ...tasks.map((t) => `- [${t.completed ? 'x' : ' '}] ${t.text} (${t.sourceItemId})`),
           ];
-    await navigator.clipboard.writeText(lines.join('
-'));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    const formatted = lines.join('\n');
+    const result = await copyToClipboardSafely(formatted);
+    if (result.ok) {
+      setCopyFallback(null);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+      return;
+    }
+    setCopied(false);
+    setCopyFallback({
+      message: result.errorMessage || 'Copy failed. Please copy manually below.',
+      text: formatted,
+    });
   };
 
   return (
@@ -53,6 +67,34 @@ export const DeliverablesChecklistTab: React.FC<DeliverablesChecklistTabProps> =
           {copied ? 'Copied Checklist!' : 'Copy Confirmed Checklist'}
         </button>
       </div>
+
+      {copyFallback && (
+        <div className="status-banner status-error copy-fallback-box" role="alert" aria-live="polite">
+          <div className="copy-fallback-header">
+            <span>
+              <strong>Copy Failed:</strong> {copyFallback.message}
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setCopyFallback(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+          <label htmlFor="checklist-copy-fallback" className="sr-only">
+            Manual copy fallback text
+          </label>
+          <textarea
+            id="checklist-copy-fallback"
+            className="brief-textarea"
+            rows={4}
+            readOnly
+            value={copyFallback.text}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+        </div>
+      )}
 
       <section className="checklist-section" aria-labelledby="confirmed-deliv-heading">
         <h4 id="confirmed-deliv-heading">Confirmed Deliverables ({tasks.length})</h4>

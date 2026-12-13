@@ -15,6 +15,8 @@ export class ApiClientError extends Error {
   }
 }
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+
 /**
  * Calls the server-side POST /api/analyze endpoint.
  * Never handles or stores any Gemini API key on the frontend.
@@ -25,7 +27,7 @@ export async function analyzeClientRequest(
 ): Promise<BriefReadyAnalysisOutput> {
   let response: Response;
   try {
-    response = await fetch('/api/analyze', {
+    response = await fetch(`${API_BASE_URL}/api/analyze`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

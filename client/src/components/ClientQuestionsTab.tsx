@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { EditableQuestion } from '../types/ui';
+import { copyToClipboardSafely } from '../utils/clipboard';
 
 interface ClientQuestionsTabProps {
   questions: EditableQuestion[];
@@ -21,8 +22,7 @@ export function formatClientQuestionsText(questions: EditableQuestion[]): string
     '',
     'Once confirmed, we will update the project brief accordingly.',
   ];
-  return lines.join('
-');
+  return lines.join('\n');
 }
 
 export const ClientQuestionsTab: React.FC<ClientQuestionsTabProps> = ({
@@ -30,6 +30,10 @@ export const ClientQuestionsTab: React.FC<ClientQuestionsTabProps> = ({
   onChangeQuestions,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [copyFallback, setCopyFallback] = useState<{
+    message: string;
+    text: string;
+  } | null>(null);
 
   const updateQuestionText = (id: string, question: string) => {
     onChangeQuestions(questions.map((q) => (q.id === id ? { ...q, question } : q)));
@@ -44,9 +48,19 @@ export const ClientQuestionsTab: React.FC<ClientQuestionsTabProps> = ({
   };
 
   const copyAllQuestions = async () => {
-    await navigator.clipboard.writeText(formatClientQuestionsText(questions));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    const formatted = formatClientQuestionsText(questions);
+    const result = await copyToClipboardSafely(formatted);
+    if (result.ok) {
+      setCopyFallback(null);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+      return;
+    }
+    setCopied(false);
+    setCopyFallback({
+      message: result.errorMessage || 'Copy failed. Please copy manually below.',
+      text: formatted,
+    });
   };
 
   return (
@@ -63,6 +77,34 @@ export const ClientQuestionsTab: React.FC<ClientQuestionsTabProps> = ({
           {copied ? 'Copied Client Questions!' : 'Copy All Questions (Client-Ready)'}
         </button>
       </div>
+
+      {copyFallback && (
+        <div className="status-banner status-error copy-fallback-box" role="alert" aria-live="polite">
+          <div className="copy-fallback-header">
+            <span>
+              <strong>Copy Failed:</strong> {copyFallback.message}
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setCopyFallback(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+          <label htmlFor="questions-copy-fallback" className="sr-only">
+            Manual copy fallback text
+          </label>
+          <textarea
+            id="questions-copy-fallback"
+            className="brief-textarea"
+            rows={4}
+            readOnly
+            value={copyFallback.text}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+        </div>
+      )}
 
       {questions.length === 0 ? (
         <p className="empty-state">No open clarification questions.</p>

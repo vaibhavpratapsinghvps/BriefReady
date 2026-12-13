@@ -5,6 +5,7 @@ import {
 } from '../client/src/App.js';
 import { formatCompleteBriefText } from '../client/src/components/ProjectBriefTab.js';
 import { formatClientQuestionsText } from '../client/src/components/ClientQuestionsTab.js';
+import { copyToClipboardSafely } from '../client/src/utils/clipboard.js';
 import { validateAndAssembleAnalysis } from '../server/src/validators/briefAssembler.js';
 
 describe('Frontend Brief State, Editing & Copy Formatting', () => {
@@ -88,6 +89,7 @@ describe('Frontend Brief State, Editing & Copy Formatting', () => {
     const copiedBrief = formatCompleteBriefText(editedBrief);
     expect(copiedBrief).toContain('PROJECT BRIEF: Apex Plumbing — Confirmed Phase 1 Brief');
     expect(copiedBrief).toContain('$2,500 (50% deposit confirmed with client)');
+    expect(copiedBrief).toContain('EXPLICIT EXCLUSIONS');
     expect(copiedBrief).toContain('TO BE CONFIRMED');
 
     // Simulate user editing clarification question text & priority
@@ -102,5 +104,28 @@ describe('Frontend Brief State, Editing & Copy Formatting', () => {
     expect(copiedQuestions).toContain(
       'Please confirm whether Apex Plumbing will supply all service photos by Jan 25.'
     );
+  });
+
+  it('handles successful and failed clipboard operations cleanly without throwing', async () => {
+    let writtenValue = '';
+    const okResult = await copyToClipboardSafely('Brief text payload', {
+      async writeText(val: string) {
+        writtenValue = val;
+      },
+    });
+    expect(okResult).toEqual({ ok: true, errorMessage: null });
+    expect(writtenValue).toBe('Brief text payload');
+
+    const deniedResult = await copyToClipboardSafely('Brief text payload', {
+      async writeText() {
+        throw new Error('NotAllowedError');
+      },
+    });
+    expect(deniedResult.ok).toBe(false);
+    expect(deniedResult.errorMessage).toMatch(/denied or failed/i);
+
+    const unavailableResult = await copyToClipboardSafely('Brief text payload', null);
+    expect(unavailableResult.ok).toBe(false);
+    expect(unavailableResult.errorMessage).toMatch(/unavailable/i);
   });
 });

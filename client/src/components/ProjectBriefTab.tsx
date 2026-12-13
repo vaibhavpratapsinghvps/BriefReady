@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { EditableBriefState } from '../types/ui';
+import { copyToClipboardSafely } from '../utils/clipboard';
 
 interface ProjectBriefTabProps {
   brief: EditableBriefState;
@@ -21,22 +22,24 @@ export function formatCompleteBriefText(brief: EditableBriefState): string {
     `3. CONFIRMED DELIVERABLES`,
     brief.deliverablesText || 'TO BE CONFIRMED — No deliverables confirmed yet.',
     ``,
-    `4. TIMELINE`,
+    `4. EXPLICIT EXCLUSIONS`,
+    brief.exclusionsText || 'None explicitly stated.',
+    ``,
+    `5. TIMELINE`,
     brief.timeline || 'TO BE CONFIRMED',
     ``,
-    `5. BUDGET`,
+    `6. BUDGET`,
     brief.budget || 'TO BE CONFIRMED',
     ``,
-    `6. CLIENT RESPONSIBILITIES`,
+    `7. CLIENT RESPONSIBILITIES`,
     brief.clientResponsibilitiesText || 'TO BE CONFIRMED',
     ``,
-    `7. VENDOR RESPONSIBILITIES`,
+    `8. VENDOR RESPONSIBILITIES`,
     brief.vendorResponsibilitiesText || 'TO BE CONFIRMED',
     ``,
-    `8. OPEN ITEMS (TO BE CONFIRMED)`,
+    `9. OPEN ITEMS (TO BE CONFIRMED)`,
     brief.openItemsText || 'None',
-  ].join('
-');
+  ].join('\n');
 }
 
 export const ProjectBriefTab: React.FC<ProjectBriefTabProps> = ({
@@ -45,15 +48,24 @@ export const ProjectBriefTab: React.FC<ProjectBriefTabProps> = ({
   onResetEdits,
 }) => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyFallback, setCopyFallback] = useState<{
+    message: string;
+    text: string;
+  } | null>(null);
 
   const copyText = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const result = await copyToClipboardSafely(text);
+    if (result.ok) {
+      setCopyFallback(null);
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 1800);
-    } catch {
-      setCopiedKey('error');
+      return;
     }
+    setCopiedKey(null);
+    setCopyFallback({
+      message: result.errorMessage || 'Copy failed. Please copy manually below.',
+      text,
+    });
   };
 
   const updateField = <K extends keyof EditableBriefState>(
@@ -89,6 +101,34 @@ export const ProjectBriefTab: React.FC<ProjectBriefTabProps> = ({
           </button>
         </div>
       </div>
+
+      {copyFallback && (
+        <div className="status-banner status-error copy-fallback-box" role="alert" aria-live="polite">
+          <div className="copy-fallback-header">
+            <span>
+              <strong>Copy Failed:</strong> {copyFallback.message}
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setCopyFallback(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+          <label htmlFor="brief-copy-fallback" className="sr-only">
+            Manual copy fallback text
+          </label>
+          <textarea
+            id="brief-copy-fallback"
+            className="brief-textarea"
+            rows={4}
+            readOnly
+            value={copyFallback.text}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+        </div>
+      )}
 
       <div className="brief-sections">
         <div className="brief-field-card">
@@ -168,6 +208,26 @@ export const ProjectBriefTab: React.FC<ProjectBriefTabProps> = ({
             rows={3}
             value={brief.deliverablesText}
             onChange={(e) => updateField('deliverablesText', e.target.value)}
+          />
+        </div>
+
+        <div className="brief-field-card">
+          <div className="field-header">
+            <label htmlFor="brief-exclusions">Explicit Exclusions (Out of Scope)</label>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => copyText('exclusions', brief.exclusionsText)}
+            >
+              {copiedKey === 'exclusions' ? 'Copied!' : 'Copy Section'}
+            </button>
+          </div>
+          <textarea
+            id="brief-exclusions"
+            className="brief-textarea"
+            rows={2}
+            value={brief.exclusionsText}
+            onChange={(e) => updateField('exclusionsText', e.target.value)}
           />
         </div>
 

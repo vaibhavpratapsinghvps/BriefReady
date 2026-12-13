@@ -4,10 +4,16 @@ BriefReady converts informal, incomplete client project requests into structured
 
 ## Architecture Overview
 
-- `shared/`: Shared TypeScript types and Zod contracts (`@briefready/shared`) enforced across frontend and backend.
-- `server/`: Stateless Node.js + Express API (`POST /api/analyze`) that isolates `GEMINI_API_KEY` server-side and runs the 8-rule validation gate (`V-01` through `V-08`) before returning results.
+- `shared/`: Shared TypeScript types and Zod contracts (`@briefready/shared`) enforced across frontend and backend (`composite: true` project references).
+- `server/`: Stateless Node.js 24 + Express API (`POST /api/analyze`) that isolates `GEMINI_API_KEY` server-side, calls the Gemini Interactions API (`gemini-3.5-flash-lite` default, explicit `store: false`, zero deprecated sampling params), and runs the 8-rule validation gate (`V-01` through `V-08`) plus 5-invariant `validation_audit`.
 - `client/`: React + TypeScript + Vite responsive web application featuring **Review & Evidence**, **Project Brief**, **Deliverables Checklist**, and **Client Questions**.
-- `tests/`: Automated Vitest unit and endpoint tests covering `V-01` through `V-08`, edge cases A–N, API error/timeout handling, and UI state formatting.
+- `tests/`: Automated Vitest unit and endpoint tests covering `V-01` through `V-08`, edge cases A–N, API error/timeout/privacy-flag handling, and UI state formatting.
+
+## Runtime & Security Notes
+
+- **Node.js 24 LTS:** Pinned via `.nvmrc` (`24`) and `"engines": { "node": ">=24" }`.
+- **Stateless Gemini Posture:** Requests target `/v1beta/interactions` with `store: false` and `x-goog-api-key` header isolation. Optional `GEMINI_MODEL=gemini-4-hydrogen` overrides automatically enforce `max_output_tokens: 32768` without `thinking_level="minimal"`.
+- **Reverse Proxy Rate Limiting:** Set `TRUST_PROXY_HOPS` (default `0` locally) to the exact hop count when deploying behind a reverse proxy so IP rate limiting keys on the true client IP.
 
 ## Local Setup & Execution
 
@@ -19,6 +25,7 @@ BriefReady converts informal, incomplete client project requests into structured
    ```bash
    npm install
    ```
+   *(On Windows PowerShell with `Restricted` execution policy, either run `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser` or invoke `npm.cmd` / `npx.cmd`.)*
 3. Run TypeScript type checking:
    ```bash
    npm run typecheck

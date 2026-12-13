@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 export interface RateLimiterOptions {
   windowMs: number;
   maxRequests: number;
+  maxTrackedIps?: number;
 }
 
 interface ClientWindow {
@@ -12,6 +13,15 @@ interface ClientWindow {
 
 export function createRateLimiter(options: RateLimiterOptions) {
   const hits = new Map<string, ClientWindow>();
+  const maxTrackedIps = options.maxTrackedIps ?? 5000;
+
+  function pruneExpired(now: number): void {
+    for (const [ip, entry] of hits.entries()) {
+      if (now >= entry.resetAt) {
+        hits.delete(ip);
+      }
+    }
+  }
 
   return function rateLimitMiddleware(req: Request, res: Response, next: NextFunction): void {
     const now = Date.now();
@@ -19,6 +29,17 @@ export function createRateLimiter(options: RateLimiterOptions) {
     const existing = hits.get(clientIp);
 
     if (!existing || now >= existing.resetAt) {
+      if (existing) {
+        hits.delete(clientIp);
+      }
+      if (hits.size >= maxTrackedIps) {
+        pruneExpired(now);
+        while (hits.size >= maxTrackedIps) {
+          const oldestKey = hits.keys().next().value;
+          if (oldestKey === undefined) break;
+          hits.delete(oldestKey);
+        }
+      }
       hits.set(clientIp, { count: 1, resetAt: now + options.windowMs });
       next();
       return;

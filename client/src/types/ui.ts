@@ -15,6 +15,7 @@ export interface EditableBriefState {
   overview: string;
   confirmedScopeText: string;
   deliverablesText: string;
+  exclusionsText: string;
   timeline: string;
   budget: string;
   clientResponsibilitiesText: string;

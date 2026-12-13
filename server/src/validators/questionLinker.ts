@@ -14,14 +14,56 @@ interface UnresolvedTarget {
   priority: 'HIGH' | 'MEDIUM' | 'LOW';
   label: string;
   contextDetail: string;
+  actionObjectKey: string;
+}
+
+const QUESTION_STOPWORDS = new Set([
+  'what',
+  'which',
+  'when',
+  'where',
+  'who',
+  'could',
+  'would',
+  'please',
+  'clarify',
+  'confirm',
+  'specify',
+  'should',
+  'treated',
+  'about',
+  'before',
+  'development',
+  'begins',
+  'regarding',
+  'exact',
+  'expectations',
+  'your',
+  'requirements',
+  'details',
+  'the',
+  'and',
+  'for',
+  'with',
+  'this',
+  'that',
+]);
+
+function extractActionObjectKey(text: string): string {
+  const tokens = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length > 2 && !QUESTION_STOPWORDS.has(t));
+  return Array.from(new Set(tokens)).sort().slice(0, 6).join('|');
 }
 
 /**
- * V-08: Client Question Linkage
+ * V-08: ID-Linked Action/Object Question Linker
  * Runs AFTER V-01..V-06 classification changes.
  * Recalculates all unresolved gaps, strips questions targeting only CONFIRMED items,
- * avoids duplicate questions, and synthesizes deterministic fallback questions for
- * newly downgraded or orphaned gaps.
+ * deduplicates overlapping action/object questions, and synthesizes deterministic fallback
+ * questions for newly downgraded or orphaned gaps.
  */
 export function recalculateAndLinkQuestions(params: {
   existingQuestions: Array<{
@@ -47,6 +89,7 @@ export function recalculateAndLinkQuestions(params: {
       priority: 'HIGH',
       label: conflict.dimension,
       contextDetail: conflict.description,
+      actionObjectKey: extractActionObjectKey(`${conflict.dimension} ${conflict.description}`),
     });
   }
 
@@ -55,10 +98,12 @@ export function recalculateAndLinkQuestions(params: {
       unresolvedTargets.set(req.id, {
         id: req.id,
         reasonType: 'UNCLEAR',
-        priority: req.category === 'FUNCTIONAL' || req.category === 'INTEGRATION' ? 'HIGH' : 'MEDIUM',
+        priority:
+          req.category === 'FUNCTIONAL' || req.category === 'INTEGRATION' ? 'HIGH' : 'MEDIUM',
         label: req.statement,
         contextDetail:
           req.ambiguity_reason || 'Please specify concrete acceptance criteria for this requirement.',
+        actionObjectKey: extractActionObjectKey(req.statement),
       });
     }
   }
@@ -72,6 +117,7 @@ export function recalculateAndLinkQuestions(params: {
         label: del.statement,
         contextDetail:
           del.ambiguity_reason || 'Please clarify the exact deliverable artifact expected.',
+        actionObjectKey: extractActionObjectKey(del.statement),
       });
     }
   }
@@ -82,10 +128,14 @@ export function recalculateAndLinkQuestions(params: {
         id: con.id,
         reasonType: 'UNCLEAR',
         priority:
-          con.constraint_type === 'TIMELINE' || con.constraint_type === 'BUDGET' ? 'HIGH' : 'MEDIUM',
+          con.constraint_type === 'TIMELINE' || con.constraint_type === 'BUDGET'
+            ? 'HIGH'
+            : 'MEDIUM',
         label: con.statement,
         contextDetail:
-          con.ambiguity_reason || `Please confirm the exact ${con.constraint_type.toLowerCase()} constraint.`,
+          con.ambiguity_reason ||
+          `Please confirm the exact ${con.constraint_type.toLowerCase()} constraint.`,
+        actionObjectKey: extractActionObjectKey(`${con.constraint_type} ${con.statement}`),
       });
     }
   }
@@ -98,7 +148,9 @@ export function recalculateAndLinkQuestions(params: {
         priority: 'MEDIUM',
         label: resp.statement,
         contextDetail:
-          resp.ambiguity_reason || 'Please confirm whether the client or vendor is responsible for this item.',
+          resp.ambiguity_reason ||
+          'Please confirm whether the client or vendor is responsible for this item.',
+        actionObjectKey: extractActionObjectKey(resp.statement),
       });
     }
   }
@@ -110,11 +162,13 @@ export function recalculateAndLinkQuestions(params: {
       priority: 'HIGH',
       label: miss.dimension,
       contextDetail: miss.why_it_matters,
+      actionObjectKey: extractActionObjectKey(miss.dimension),
     });
   }
 
   const coveredTargetIds = new Set<string>();
   const seenNormalizedQuestions = new Set<string>();
+  const seenActionObjectPairs = new Set<string>();
   const linkedQuestions: ClarificationQuestion[] = [];
 
   for (const q of params.existingQuestions) {
@@ -128,7 +182,14 @@ export function recalculateAndLinkQuestions(params: {
     if (seenNormalizedQuestions.has(normText)) {
       continue;
     }
+
+    const linkSig = `${validLinkedIds.slice().sort().join(',')}:${extractActionObjectKey(q.question)}`;
+    if (seenActionObjectPairs.has(linkSig)) {
+      continue;
+    }
+
     seenNormalizedQuestions.add(normText);
+    seenActionObjectPairs.add(linkSig);
 
     for (const id of validLinkedIds) {
       coveredTargetIds.add(id);
@@ -157,6 +218,7 @@ export function recalculateAndLinkQuestions(params: {
       continue;
     }
     seenNormalizedQuestions.add(normText);
+    coveredTargetIds.add(targetId);
 
     linkedQuestions.push({
       id: `Q-AUTO-${String(fallbackCounter).padStart(2, '0')}`,

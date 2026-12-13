@@ -343,5 +343,178 @@ describe('BriefReady Validation Engine (V-01 through V-08)', () => {
     expect(
       result.clarification_questions.some((q) => q.generated_by === 'DETERMINISTIC_FALLBACK')
     ).toBe(true);
+    expect(result.validation_audit.invariants_verified).toHaveLength(5);
+    expect(result.validation_audit.passed).toBe(true);
+  });
+
+  it('V-03 scoped vague blocker: allows locally measured SLA while blocking unmeasured "modern" even with page counts', () => {
+    const rawText =
+      'Build a modern 4-page website. API endpoints must be fast under 200ms response time.';
+    const raw = makeBaseExtraction({
+      requirements: [
+        {
+          id: 'REQ-MODERN-PAGES',
+          category: 'DESIGN',
+          statement: 'Modern 4-page website.',
+          status: 'CONFIRMED',
+          evidence: [{ quote: 'modern 4-page website' }],
+          ambiguity_reason: null,
+          vague_terms_detected: [],
+        },
+        {
+          id: 'REQ-FAST-MEASURED',
+          category: 'NON_FUNCTIONAL',
+          statement: 'Fast API under 200ms response time.',
+          status: 'CONFIRMED',
+          evidence: [{ quote: 'fast under 200ms response time' }],
+          ambiguity_reason: null,
+          vague_terms_detected: [],
+        },
+      ],
+    });
+
+    const result = validateAndAssembleAnalysis(rawText, raw);
+    expect(result.requirements.find((r) => r.id === 'REQ-MODERN-PAGES')?.status).toBe('UNCLEAR');
+    expect(result.requirements.find((r) => r.id === 'REQ-FAST-MEASURED')?.status).toBe('CONFIRMED');
+  });
+
+  it('V-04 handles Indian (1,50,000) and international (150,000) comma grouping and bidirectional currency checks', () => {
+    const rawText = 'Max strict budget is ₹1,50,000 for the core store.';
+    const raw = makeBaseExtraction({
+      constraints: [
+        {
+          id: 'CON-INR-NORM',
+          constraint_type: 'BUDGET',
+          statement: 'Max strict budget is INR 150,000.',
+          status: 'CONFIRMED',
+          evidence: [{ quote: 'Max strict budget is ₹1,50,000' }],
+          ambiguity_reason: null,
+          vague_terms_detected: [],
+        },
+        {
+          id: 'CON-CURR-DROPPED',
+          constraint_type: 'BUDGET',
+          statement: 'Max strict budget is 150,000.',
+          status: 'CONFIRMED',
+          evidence: [{ quote: 'budget is ₹1,50,000' }],
+          ambiguity_reason: null,
+          vague_terms_detected: [],
+        },
+      ],
+    });
+
+    const result = validateAndAssembleAnalysis(rawText, raw);
+    expect(result.constraints.find((c) => c.id === 'CON-INR-NORM')?.status).toBe('CONFIRMED');
+    expect(result.constraints.find((c) => c.id === 'CON-CURR-DROPPED')?.status).toBe('UNCLEAR');
+  });
+
+  it('V-05 preserves compatible sequential milestones while quarantining inverted milestones and budget/currency conflicts', () => {
+    const sequentialText = 'Design due March 10, 2027, final launch by March 31, 2027.';
+    const sequentialResult = validateAndAssembleAnalysis(
+      sequentialText,
+      makeBaseExtraction({
+        constraints: [
+          {
+            id: 'CON-SEQ-1',
+            constraint_type: 'TIMELINE',
+            statement: 'Design due March 10, 2027.',
+            status: 'CONFIRMED',
+            evidence: [{ quote: 'Design due March 10, 2027' }],
+            ambiguity_reason: null,
+            vague_terms_detected: [],
+          },
+          {
+            id: 'CON-SEQ-2',
+            constraint_type: 'TIMELINE',
+            statement: 'Final launch by March 31, 2027.',
+            status: 'CONFIRMED',
+            evidence: [{ quote: 'final launch by March 31, 2027' }],
+            ambiguity_reason: null,
+            vague_terms_detected: [],
+          },
+        ],
+      })
+    );
+    expect(sequentialResult.conflicts).toHaveLength(0);
+    expect(sequentialResult.constraints.every((c) => c.status === 'CONFIRMED')).toBe(true);
+
+    const adversarialText =
+      'Max strict budget is ₹1,50,000, though maybe $3,000 if we add mobile later. Design due March 15, final launch by March 10. Exclude blog features.';
+    const adversarialResult = validateAndAssembleAnalysis(
+      adversarialText,
+      makeBaseExtraction({
+        constraints: [
+          {
+            id: 'CON-ADV-B1',
+            constraint_type: 'BUDGET',
+            statement: 'Max strict budget is ₹1,50,000.',
+            status: 'CONFIRMED',
+            evidence: [{ quote: 'Max strict budget is ₹1,50,000' }],
+            ambiguity_reason: null,
+            vague_terms_detected: [],
+          },
+          {
+            id: 'CON-ADV-B2',
+            constraint_type: 'BUDGET',
+            statement: 'Maybe $3,000 if we add mobile later.',
+            status: 'CONFIRMED',
+            evidence: [{ quote: 'maybe $3,000 if we add mobile later' }],
+            ambiguity_reason: null,
+            vague_terms_detected: [],
+          },
+          {
+            id: 'CON-ADV-T1',
+            constraint_type: 'TIMELINE',
+            statement: 'Design due March 15.',
+            status: 'CONFIRMED',
+            evidence: [{ quote: 'Design due March 15' }],
+            ambiguity_reason: null,
+            vague_terms_detected: [],
+          },
+          {
+            id: 'CON-ADV-T2',
+            constraint_type: 'TIMELINE',
+            statement: 'Final launch by March 10.',
+            status: 'CONFIRMED',
+            evidence: [{ quote: 'final launch by March 10' }],
+            ambiguity_reason: null,
+            vague_terms_detected: [],
+          },
+        ],
+      })
+    );
+
+    expect(adversarialResult.conflicts.some((c) => c.dimension === 'TIMELINE')).toBe(true);
+    expect(adversarialResult.conflicts.some((c) => c.dimension === 'BUDGET')).toBe(true);
+    expect(adversarialResult.final_editable_brief.timeline).toBe('TO BE CONFIRMED');
+    expect(adversarialResult.final_editable_brief.budget).toBe('TO BE CONFIRMED');
+    expect(
+      adversarialResult.final_editable_brief.exclusions.some((e) =>
+        e.text.toLowerCase().includes('blog')
+      )
+    ).toBe(true);
+  });
+
+  it('V-06 negation polarity check catches inverted inclusion vs exclusion statements', () => {
+    const rawText = 'Please build a product catalog without user reviews.';
+    const result = validateAndAssembleAnalysis(
+      rawText,
+      makeBaseExtraction({
+        requirements: [
+          {
+            id: 'REQ-NEG',
+            category: 'FUNCTIONAL',
+            statement: 'Include user reviews on product catalog.',
+            status: 'CONFIRMED',
+            evidence: [{ quote: 'product catalog without user reviews' }],
+            ambiguity_reason: null,
+            vague_terms_detected: [],
+          },
+        ],
+      })
+    );
+
+    expect(result.requirements[0]?.status).toBe('UNCLEAR');
+    expect(result.validation_audit.rejected_claims.some((c) => c.rule_code === 'V-06')).toBe(true);
   });
 });

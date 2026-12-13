@@ -22,7 +22,14 @@ export const ValidationAuditBar: React.FC<ValidationAuditBarProps> = ({ analysis
 
   const missingCount = analysis.missing_information.length;
   const conflictCount = analysis.conflicts.length;
-  const { downgraded_item_ids, rejected_claims, checks_executed } = analysis.validation_audit;
+  const {
+    passed,
+    downgraded_item_ids,
+    rejected_claims,
+    checks_executed,
+    invariants_verified,
+    entailment_mode,
+  } = analysis.validation_audit;
 
   return (
     <section className="audit-bar" aria-label="Evidence verification summary">
@@ -34,6 +41,9 @@ export const ValidationAuditBar: React.FC<ValidationAuditBarProps> = ({ analysis
           <span className="pill pill-conflict">Conflicts: {conflictCount}</span>
           <span className="pill pill-guard">
             Guard Downgrades: {downgraded_item_ids.length}
+          </span>
+          <span className={`pill ${passed ? 'pill-confirmed' : 'pill-conflict'}`}>
+            Audit: {passed ? `${invariants_verified.length || 5}/5 Invariants` : 'Review Needed'}
           </span>
         </div>
 
@@ -50,11 +60,18 @@ export const ValidationAuditBar: React.FC<ValidationAuditBarProps> = ({ analysis
       {expanded && (
         <div className="audit-details">
           <p className="muted-text">
-            <strong>Executed Rules:</strong> {checks_executed.join(' · ')}
+            <strong>Executed Rules:</strong> {checks_executed.join(' · ')} ·{' '}
+            <strong>Entailment Mode:</strong> {entailment_mode}
           </p>
+          {invariants_verified.length > 0 && (
+            <p className="muted-text">
+              <strong>Verified Invariants ({invariants_verified.length}/5):</strong>{' '}
+              {invariants_verified.join(' · ')}
+            </p>
+          )}
           {rejected_claims.length === 0 ? (
             <p className="muted-text">
-              All extracted confirmed claims passed verbatim quotation, vague-term, numeric/entity, conflict, and entailment checks without downgrade.
+              All extracted confirmed claims passed verbatim quotation, vague-term, numeric/entity, conflict, and conservative heuristic entailment checks without downgrade.
             </p>
           ) : (
             <ul className="audit-list">

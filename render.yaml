@@ -1,0 +1,31 @@
+# Render Blueprint for BriefReady.
+# Expected repository layout: push `briefready/` as the Git repository root.
+# If you instead push a parent folder containing `briefready/`, set `rootDir: briefready` on this service.
+# NEVER put GEMINI_API_KEY or other secrets in this file; configure `sync: false` vars manually in Render.
+services:
+  - type: web
+    name: briefready
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start --workspace=server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: SERVE_CLIENT_DIST
+        value: "true"
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: RATE_LIMIT_WINDOW_MS
+        value: "60000"
+      - key: RATE_LIMIT_MAX_REQUESTS
+        value: "20"
+      - key: GEMINI_TIMEOUT_MS
+        value: "25000"
