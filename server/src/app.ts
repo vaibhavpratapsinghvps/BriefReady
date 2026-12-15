@@ -11,6 +11,7 @@ export interface AppConfig {
   allowedOrigins?: string[];
   rateLimitWindowMs?: number;
   rateLimitMaxRequests?: number;
+  maxRequestChars?: number;
   trustProxyHops?: number;
   clientDistPath?: string;
 }
@@ -64,7 +65,13 @@ export function createApp(config: AppConfig): Express {
     maxRequests: config.rateLimitMaxRequests ?? 20,
   });
 
-  app.use('/api', limiter, createAnalyzeRouter(config.extractor));
+  app.use(
+    '/api',
+    limiter,
+    createAnalyzeRouter(config.extractor, {
+      maxRequestChars: config.maxRequestChars,
+    })
+  );
 
   if (config.clientDistPath && fs.existsSync(config.clientDistPath)) {
     const distDir = path.resolve(config.clientDistPath);

@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
+import { resolveMaxRequestChars } from './routes/analyze.js';
 import { createGeminiExtractor, DEFAULT_GEMINI_MODEL } from './services/geminiService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -16,6 +17,7 @@ const port = parsePositiveInt(process.env.PORT, 3001);
 const apiKey = process.env.GEMINI_API_KEY || '';
 const model = (process.env.GEMINI_MODEL || '').trim() || DEFAULT_GEMINI_MODEL;
 const timeoutMs = parsePositiveInt(process.env.GEMINI_TIMEOUT_MS, 25000);
+const maxRequestChars = resolveMaxRequestChars(process.env.MAX_REQUEST_CHARS);
 const parsedTrustProxy = Number.parseInt(process.env.TRUST_PROXY_HOPS || '0', 10);
 const trustProxyHops =
   Number.isFinite(parsedTrustProxy) && parsedTrustProxy > 0 ? parsedTrustProxy : 0;
@@ -40,6 +42,7 @@ const app = createApp({
   allowedOrigins,
   rateLimitWindowMs: parsePositiveInt(process.env.RATE_LIMIT_WINDOW_MS, 60000),
   rateLimitMaxRequests: parsePositiveInt(process.env.RATE_LIMIT_MAX_REQUESTS, 20),
+  maxRequestChars,
   trustProxyHops,
   clientDistPath,
 });

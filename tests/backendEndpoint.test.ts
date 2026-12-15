@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { DEFAULT_MAX_REQUEST_CHARS } from '@briefready/shared';
 import { createApp } from '../server/src/app.js';
+import { resolveMaxRequestChars } from '../server/src/routes/analyze.js';
 import { createRateLimiter } from '../server/src/middleware/rateLimiter.js';
 import {
   createGeminiExtractor,
@@ -519,6 +521,184 @@ describe('POST /api/analyze Backend Security & Error Handling', () => {
     } finally {
       server.close();
       fs.rmSync(tmpDist, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Configurable MAX_REQUEST_CHARS Backend Enforcement', () => {
+  function createTrackingExtractor() {
+    let calls = 0;
+    const extractor: GeminiExtractor = {
+      async extractRequirements() {
+        calls += 1;
+        return {
+          project_overview: {
+            project_title: 'Test Request',
+            summary: '',
+            project_type: 'Website',
+            domain: 'General',
+            status: 'UNCLEAR',
+            evidence: [],
+          },
+          requirements: [],
+          missing_information: [],
+          deliverables: [],
+          constraints: [],
+          responsibilities: [],
+          conflicts: [],
+          exclusions: [],
+          clarification_questions: [],
+        };
+      },
+    };
+    return {
+      extractor,
+      getCalls: () => calls,
+    };
+  }
+
+  it('defaults to 15,000 characters when MAX_REQUEST_CHARS is unset and accepts exact 15,000 while rejecting 15,001 before Gemini', async () => {
+    const previous = process.env.MAX_REQUEST_CHARS;
+    delete process.env.MAX_REQUEST_CHARS;
+    const tracker = createTrackingExtractor();
+    const app = createApp({ extractor: tracker.extractor });
+    const server = app.listen(0);
+
+    try {
+      expect(resolveMaxRequestChars(undefined)).toBe(DEFAULT_MAX_REQUEST_CHARS);
+
+      const exactRes = await sendJsonRequest(server, '/api/analyze', {
+        clientRequest: 'a'.repeat(15000),
+      });
+      expect(exactRes.status).toBe(200);
+      expect(tracker.getCalls()).toBe(1);
+
+      const overRes = await sendJsonRequest(server, '/api/analyze', {
+        clientRequest: 'a'.repeat(15001),
+      });
+      expect(overRes.status).toBe(400);
+      expect(overRes.json).toEqual({
+        error: {
+          code: 'INVALID_INPUT',
+          message: 'Client request exceeds maximum allowed length of 15,000 characters.',
+        },
+      });
+      expect(tracker.getCalls()).toBe(1);
+    } finally {
+      server.close();
+      if (previous === undefined) {
+        delete process.env.MAX_REQUEST_CHARS;
+      } else {
+        process.env.MAX_REQUEST_CHARS = previous;
+      }
+    }
+  });
+
+  it('enforces a valid custom MAX_REQUEST_CHARS at exact limit, rejects +1 before Gemini, and preserves empty/min-length checks', async () => {
+    const previous = process.env.MAX_REQUEST_CHARS;
+    process.env.MAX_REQUEST_CHARS = '120';
+    const tracker = createTrackingExtractor();
+    const app = createApp({ extractor: tracker.extractor });
+    const server = app.listen(0);
+
+    try {
+      const emptyRes = await sendJsonRequest(server, '/api/analyze', { clientRequest: '   ' });
+      expect(emptyRes.status).toBe(400);
+      expect(emptyRes.json).toEqual({
+        error: {
+          code: 'INVALID_INPUT',
+          message: 'Please enter a non-empty client project request before analyzing.',
+        },
+      });
+      expect(tracker.getCalls()).toBe(0);
+
+      const shortRes = await sendJsonRequest(server, '/api/analyze', { clientRequest: 'hi there' });
+      expect(shortRes.status).toBe(400);
+      expect(shortRes.json).toEqual({
+        error: {
+          code: 'INVALID_INPUT',
+          message: 'Please provide at least 10 non-whitespace characters describing the request.',
+        },
+      });
+      expect(tracker.getCalls()).toBe(0);
+
+      const overRes = await sendJsonRequest(server, '/api/analyze', {
+        clientRequest: 'b'.repeat(121),
+      });
+      expect(overRes.status).toBe(400);
+      expect(overRes.json).toEqual({
+        error: {
+          code: 'INVALID_INPUT',
+          message: 'Client request exceeds maximum allowed length of 120 characters.',
+        },
+      });
+      expect(JSON.stringify(overRes.json)).not.toContain('MAX_REQUEST_CHARS');
+      expect(tracker.getCalls()).toBe(0);
+
+      const exactRes = await sendJsonRequest(server, '/api/analyze', {
+        clientRequest: 'b'.repeat(120),
+      });
+      expect(exactRes.status).toBe(200);
+      expect(tracker.getCalls()).toBe(1);
+    } finally {
+      server.close();
+      if (previous === undefined) {
+        delete process.env.MAX_REQUEST_CHARS;
+      } else {
+        process.env.MAX_REQUEST_CHARS = previous;
+      }
+    }
+  });
+
+  it('falls back safely to 15,000 for zero, negative, and non-numeric MAX_REQUEST_CHARS values', async () => {
+    const previous = process.env.MAX_REQUEST_CHARS;
+    const invalidValues = ['0', '-50', 'abc', '120abc', '12.5', ''];
+
+    try {
+      for (const invalid of invalidValues) {
+        expect(resolveMaxRequestChars(invalid)).toBe(15000);
+      }
+
+      process.env.MAX_REQUEST_CHARS = '0';
+      const zeroTracker = createTrackingExtractor();
+      const zeroApp = createApp({ extractor: zeroTracker.extractor });
+      const zeroServer = zeroApp.listen(0);
+      try {
+        const atDefault = await sendJsonRequest(zeroServer, '/api/analyze', {
+          clientRequest: 'c'.repeat(15000),
+        });
+        expect(atDefault.status).toBe(200);
+        expect(zeroTracker.getCalls()).toBe(1);
+
+        const overDefault = await sendJsonRequest(zeroServer, '/api/analyze', {
+          clientRequest: 'c'.repeat(15001),
+        });
+        expect(overDefault.status).toBe(400);
+        expect((overDefault.json.error as { code?: string }).code).toBe('INVALID_INPUT');
+        expect(zeroTracker.getCalls()).toBe(1);
+      } finally {
+        zeroServer.close();
+      }
+
+      process.env.MAX_REQUEST_CHARS = 'not-a-number';
+      const nanTracker = createTrackingExtractor();
+      const nanApp = createApp({ extractor: nanTracker.extractor });
+      const nanServer = nanApp.listen(0);
+      try {
+        const overDefault = await sendJsonRequest(nanServer, '/api/analyze', {
+          clientRequest: 'd'.repeat(15001),
+        });
+        expect(overDefault.status).toBe(400);
+        expect(nanTracker.getCalls()).toBe(0);
+      } finally {
+        nanServer.close();
+      }
+    } finally {
+      if (previous === undefined) {
+        delete process.env.MAX_REQUEST_CHARS;
+      } else {
+        process.env.MAX_REQUEST_CHARS = previous;
+      }
     }
   });
 });

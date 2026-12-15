@@ -315,18 +315,33 @@ export const RawGeminiExtractionSchema = z.object({
 });
 export type RawGeminiExtraction = z.infer<typeof RawGeminiExtractionSchema>;
 
-export const AnalyzeRequestPayloadSchema = z.object({
-  clientRequest: z
-    .string({ required_error: 'Client project request is required.' })
-    .transform((val) => val)
-    .refine((val) => val.trim().length > 0, {
-      message: 'Please enter a non-empty client project request before analyzing.',
-    })
-    .refine((val) => val.trim().length >= 10, {
-      message: 'Please provide at least 10 non-whitespace characters describing the request.',
-    })
-    .refine((val) => val.length <= 15000, {
-      message: 'Client request exceeds maximum allowed length of 15,000 characters.',
-    }),
-});
+export const DEFAULT_MAX_REQUEST_CHARS = 15000;
+
+export function createAnalyzeRequestPayloadSchema(
+  maxRequestChars: number = DEFAULT_MAX_REQUEST_CHARS
+) {
+  const effectiveLimit =
+    Number.isSafeInteger(maxRequestChars) && maxRequestChars > 0
+      ? maxRequestChars
+      : DEFAULT_MAX_REQUEST_CHARS;
+
+  return z.object({
+    clientRequest: z
+      .string({ required_error: 'Client project request is required.' })
+      .transform((val) => val)
+      .refine((val) => val.trim().length > 0, {
+        message: 'Please enter a non-empty client project request before analyzing.',
+      })
+      .refine((val) => val.trim().length >= 10, {
+        message: 'Please provide at least 10 non-whitespace characters describing the request.',
+      })
+      .refine((val) => val.length <= effectiveLimit, {
+        message: `Client request exceeds maximum allowed length of ${effectiveLimit.toLocaleString('en-US')} characters.`,
+      }),
+  });
+}
+
+export const AnalyzeRequestPayloadSchema = createAnalyzeRequestPayloadSchema(
+  DEFAULT_MAX_REQUEST_CHARS
+);
 export type AnalyzeRequestPayload = z.infer<typeof AnalyzeRequestPayloadSchema>;
