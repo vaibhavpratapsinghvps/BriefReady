@@ -40,9 +40,10 @@ export function createApp(config: AppConfig): Express {
   });
 
   app.use(
+    '/api',
     cors({
       origin(origin, callback) {
-        // Allow same-origin / non-browser requests (e.g., curl or test harness without Origin header)
+        // Allow same-origin / non-browser requests without Origin header and explicitly allowed origins
         if (!origin || allowedOrigins.includes(origin)) {
           callback(null, true);
           return;

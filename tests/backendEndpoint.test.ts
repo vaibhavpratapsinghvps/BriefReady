@@ -523,6 +523,120 @@ describe('POST /api/analyze Backend Security & Error Handling', () => {
       fs.rmSync(tmpDist, { recursive: true, force: true });
     }
   });
+
+  it('serves frontend JS/CSS assets with Origin header cleanly while rejecting unauthorized API Origins with HTTP 403', async () => {
+    const tmpDist = fs.mkdtempSync(path.join(os.tmpdir(), 'briefready-cors-dist-'));
+    const assetsDir = path.join(tmpDist, 'assets');
+    fs.mkdirSync(assetsDir, { recursive: true });
+    fs.writeFileSync(path.join(tmpDist, 'index.html'), '<html><body>BriefReady</body></html>');
+    fs.writeFileSync(path.join(assetsDir, 'index-DWfAtfng.js'), 'console.log("briefready");');
+    fs.writeFileSync(path.join(assetsDir, 'index-CAANrE9g.css'), 'body{color:#111;}');
+
+    let extractorCalled = false;
+    const app = createApp({
+      extractor: {
+        async extractRequirements() {
+          extractorCalled = true;
+          throw new Error('Should not be called on CORS failure');
+        },
+      },
+      allowedOrigins: ['http://localhost:5173'],
+      clientDistPath: tmpDist,
+    });
+    const server = app.listen(0);
+
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('No address');
+      const baseUrl = `http://127.0.0.1:${address.port}`;
+      const deployedOrigin = 'https://briefready-wc58.onrender.com';
+
+      const jsRes = await fetch(`${baseUrl}/assets/index-DWfAtfng.js`, {
+        headers: { Origin: deployedOrigin },
+      });
+      expect(jsRes.status).toBe(200);
+      expect(jsRes.headers.get('content-type')).toMatch(/javascript/i);
+      expect(await jsRes.text()).toContain('briefready');
+
+      const cssRes = await fetch(`${baseUrl}/assets/index-CAANrE9g.css`, {
+        headers: { Origin: deployedOrigin },
+      });
+      expect(cssRes.status).toBe(200);
+      expect(cssRes.headers.get('content-type')).toMatch(/text\/css/i);
+      expect(await cssRes.text()).toContain('body{color:#111;}');
+
+      const blockedApiRes = await fetch(`${baseUrl}/api/analyze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://unauthorized.example',
+        },
+        body: JSON.stringify({
+          clientRequest: 'Build a 3-page website for a local bakery.',
+        }),
+      });
+      expect(blockedApiRes.status).toBe(403);
+      const blockedJson = (await blockedApiRes.json()) as { error?: { code?: string } };
+      expect(blockedJson.error?.code).toBe('CORS_FORBIDDEN');
+      expect(extractorCalled).toBe(false);
+    } finally {
+      server.close();
+      fs.rmSync(tmpDist, { recursive: true, force: true });
+    }
+  });
+
+  it('handles allowed and unauthorized OPTIONS preflight requests under /api cleanly', async () => {
+    let extractorCalled = false;
+    const app = createApp({
+      extractor: {
+        async extractRequirements() {
+          extractorCalled = true;
+          throw new Error('Should not be called during OPTIONS preflight');
+        },
+      },
+      allowedOrigins: ['http://localhost:5173'],
+    });
+    const server = app.listen(0);
+
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('No address');
+      const analyzeUrl = `http://127.0.0.1:${address.port}/api/analyze`;
+
+      const allowedPreflight = await fetch(analyzeUrl, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'http://localhost:5173',
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'Content-Type',
+        },
+      });
+      expect(allowedPreflight.status).toBe(204);
+      expect(allowedPreflight.headers.get('access-control-allow-origin')).toBe(
+        'http://localhost:5173'
+      );
+      expect(allowedPreflight.headers.get('access-control-allow-methods')).toContain('POST');
+      expect(allowedPreflight.headers.get('access-control-allow-headers')).toMatch(/Content-Type/i);
+      expect(extractorCalled).toBe(false);
+
+      const unauthorizedPreflight = await fetch(analyzeUrl, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://unauthorized.example',
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'Content-Type',
+        },
+      });
+      expect(unauthorizedPreflight.status).toBe(403);
+      const blockedJson = (await unauthorizedPreflight.json()) as {
+        error?: { code?: string };
+      };
+      expect(blockedJson.error?.code).toBe('CORS_FORBIDDEN');
+      expect(extractorCalled).toBe(false);
+    } finally {
+      server.close();
+    }
+  });
 });
 
 describe('Configurable MAX_REQUEST_CHARS Backend Enforcement', () => {

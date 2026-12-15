@@ -21,9 +21,14 @@ const maxRequestChars = resolveMaxRequestChars(process.env.MAX_REQUEST_CHARS);
 const parsedTrustProxy = Number.parseInt(process.env.TRUST_PROXY_HOPS || '0', 10);
 const trustProxyHops =
   Number.isFinite(parsedTrustProxy) && parsedTrustProxy > 0 ? parsedTrustProxy : 0;
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173')
+const serveClientDist = process.env.SERVE_CLIENT_DIST === 'true';
+const defaultAllowedOrigin =
+  serveClientDist && process.env.RENDER_EXTERNAL_URL
+    ? process.env.RENDER_EXTERNAL_URL
+    : 'http://localhost:5173';
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || defaultAllowedOrigin)
   .split(',')
-  .map((o) => o.trim())
+  .map((o) => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
 const extractor = createGeminiExtractor({
@@ -32,7 +37,6 @@ const extractor = createGeminiExtractor({
   timeoutMs,
 });
 
-const serveClientDist = process.env.SERVE_CLIENT_DIST === 'true';
 const clientDistPath = serveClientDist
   ? path.resolve(__dirname, '../../client/dist')
   : undefined;
